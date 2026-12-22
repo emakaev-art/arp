@@ -35,7 +35,13 @@ class ScoreboardCache(private val context: Context) {
                     JSONObject().apply {
                         put("flightNumber", item.flightNumber)
                         put("destinationOrOrigin", item.destinationOrOrigin)
+                        put("route", item.route)
+                        put("airline", item.airline)
                         put("scheduledTime", item.scheduledTime)
+                        put("actualTime", item.actualTime)
+                        put("displayTime", item.displayTime)
+                        put("aircraftType", item.aircraftType)
+                        put("terminal", item.terminal)
                         put("status", item.status)
                     }
                 )
@@ -56,11 +62,19 @@ class ScoreboardCache(private val context: Context) {
             val list = buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val scheduled = obj.optString("scheduledTime")
+                    val actual = obj.optString("actualTime")
                     add(
                         FlightItem(
                             flightNumber = obj.optString("flightNumber"),
                             destinationOrOrigin = obj.optString("destinationOrOrigin"),
-                            scheduledTime = obj.optString("scheduledTime"),
+                            route = obj.optString("route"),
+                            airline = obj.optString("airline"),
+                            scheduledTime = scheduled,
+                            actualTime = actual,
+                            displayTime = obj.optString("displayTime").ifEmpty { actual.ifEmpty { scheduled } },
+                            aircraftType = obj.optString("aircraftType"),
+                            terminal = obj.optString("terminal"),
                             status = obj.optString("status")
                         )
                     )
@@ -77,15 +91,20 @@ class ScoreboardSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val dateIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val today = LocalDate.now()
+        val dates = listOf(today.minusDays(1), today, today.plusDays(1))
+            .map { it.format(DateTimeFormatter.ISO_LOCAL_DATE) }
+
         val client = UfaScoreboardClient()
         val cache = ScoreboardCache(applicationContext)
 
         return runCatching {
             BoardType.entries.forEach { board ->
-                val flights = client.fetchFlights(board, dateIso)
-                if (flights.isNotEmpty()) {
-                    cache.save(board, dateIso, flights)
+                dates.forEach { dateIso ->
+                    val flights = client.fetchFlights(board, dateIso)
+                    if (flights.isNotEmpty()) {
+                        cache.save(board, dateIso, flights)
+                    }
                 }
             }
             Result.success()
