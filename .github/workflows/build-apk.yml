@@ -43,7 +43,7 @@ jobs:
           ./gradlew assembleDebug --stacktrace
       - name: Generate Gradle Wrapper & Build APK
         run: |
-          NS="http://android.com"
+          NS="http://android.com""/apk/res/android"
           sed -i "s|xmlns:android=\"[^\"]*\"|xmlns:android=\"$NS\"|g" app/src/main/AndroidManifest.xml
           gradle wrapper --gradle-version 8.11.1
           chmod +x ./gradlew
