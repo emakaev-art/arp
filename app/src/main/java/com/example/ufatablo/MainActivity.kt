@@ -379,10 +379,13 @@ private fun FlightRow(
         raw.replace("САНКТ-ПЕТЕРБУРГ", "СПб", ignoreCase = true)
     }
 
+    // Сначала количество мест, затем модель самолёта в скобках
     val aircraftDisplay = buildString {
-        if (item.aircraftType.isNotBlank()) {
+        if (seatsInfo.isNotEmpty()) {
+            append(seatsInfo)
+            if (item.aircraftType.isNotBlank()) append(" (${item.aircraftType})")
+        } else if (item.aircraftType.isNotBlank()) {
             append(item.aircraftType)
-            if (seatsInfo.isNotEmpty()) append(" ($seatsInfo)")
         }
     }
 
@@ -488,7 +491,11 @@ private fun FlightDetailsDialog(
     onDismiss: () -> Unit
 ) {
     val seats = estimateSeatCapacity(flight.aircraftType)
-    val fullAircraft = if (seats.isNotEmpty()) "${flight.aircraftType} ($seats)" else flight.aircraftType
+    val fullAircraft = when {
+        seats.isNotEmpty() && flight.aircraftType.isNotBlank() -> "$seats (${flight.aircraftType})"
+        seats.isNotEmpty() -> seats
+        else -> flight.aircraftType
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
