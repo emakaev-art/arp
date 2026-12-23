@@ -39,7 +39,7 @@ fun estimateSeatCapacity(aircraftRaw: String): String {
         s.contains("СУХОЙ") || s.contains("СУПЕРДЖЕТ") || s.contains("СУ95") ||
         s.contains("SSJ") || s.contains("SU9") || s.contains("SUPERJET") || s.contains("RRJ") -> "~98 мест"
 
-        // Boeing 737
+        // Boeing 737 (включая B-737-800)
         s.contains("737800") || s.contains("B738") || s.contains("738") -> "~189 мест"
         s.contains("737900") || s.contains("B739") || s.contains("739") -> "~215 мест"
         s.contains("737700") || s.contains("B737") || s.contains("73W") -> "~148 мест"
@@ -48,7 +48,7 @@ fun estimateSeatCapacity(aircraftRaw: String): String {
         s.contains("737MAX") || s.contains("7M8") || s.contains("7M9") -> "~189 мест"
         s.contains("БОИНГ737") || s.contains("BOEING737") -> "~189 мест"
 
-        // Airbus A319 / A320 / A321 (включая neo)
+        // Airbus A319 / A320 / A321
         s.contains("321") || s.contains("32Q") -> "~220 мест"
         s.contains("320") || s.contains("32N") -> "~180 мест"
         s.contains("319") -> "~144 места"
@@ -129,34 +129,51 @@ class UfaScoreboardClient(
 
         for (block in candidates) {
             val text = block.text().replace(Regex("""\s+"""), " ").trim()
-            val times = timeRegex.findAll(text).map { it.value }.toList()
-            val scheduledTime = times.firstOrNull() ?: continue
-            val actualTime = if (times.size > 1) times.last() else ""
+
+            // На сайте airportufa.ru в шапке строки перед городом при двух временах:
+            // первое время — расчётное/фактическое, второе — по расписанию (например: "01:19 00:05 ШАРМ-ЭЛЬ-ШЕЙХ")
+            val headerPart = text.substringBefore("Номер рейса")
+            val headerTimes = timeRegex.findAll(headerPart).map { it.value }.toList()
+            if (headerTimes.isEmpty()) continue
+
+            val scheduledTime: String
+            val actualTime: String
+            if (headerTimes.size >= 2) {
+                actualTime = headerTimes[0]
+                scheduledTime = headerTimes[1]
+            } else {
+                scheduledTime = headerTimes[0]
+                actualTime = ""
+            }
             val displayTime = actualTime.ifEmpty { scheduledTime }
 
-            val flightNumber = Regex("""Номер рейса\s+([A-ZА-Я0-9]{2}\s*\d{2,5})""")
+            val flightNumber = Regex("""Номер рейса\s+([A-ZА-Я0-9]{2}\s*\d{2,5}[A-ZА-Я]?)""")
                 .find(text)?.groupValues?.getOrNull(1)?.trim() ?: continue
 
-            val status = Regex("""Статус\s+([А-Яа-яЁёA-Za-z0-9\s-]+?)(?=\s+(?:Тип судна|Тип воздушного|Терминал|Время|Авиакомпания|Рейс совмещен|$))""")
+            val status = Regex("""Статус\s+([А-Яа-яЁёA-Za-z0-9\s-]+?)(?=\s+(?:Тип судна|Тип воздушного|Терминал|Выход|Время|Авиакомпания|Рейс совмещен|$))""")
                 .find(text)?.groupValues?.getOrNull(1)?.trim() ?: "По расписанию"
 
             val aircraftType = Regex(
-                """(?:Тип судна|Тип воздушного судна)\s*:?\s*([A-Za-zА-Яа-яЁё0-9\s\-/]+?)(?=\s+(?:Терминал|Статус|Время|Авиакомпания|Номер рейса|Рейс совмещен|$))""",
+                """(?:Тип судна|Тип воздушного судна)\s*:?\s*([A-Za-zА-Яа-яЁё0-9\s\-/]+?)(?=\s+(?:Терминал|Выход|Статус|Время|Авиакомпания|Номер рейса|Рейс совмещен|$))""",
                 RegexOption.IGNORE_CASE
             ).find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
+            // На сайте написано: "Терминал вылета Терминал 2" или "Терминал прилета Терминал 1"
             val rawTerminal = Regex(
-                """Терминал(?:\s+(?:прил[её]та|вылета))?\s*:?\s*([A-Za-zА-Яа-я0-9\-]+)""",
+                """Терминал(?:\s+(?:прил[её]та|вылета))?\s*:?\s*(?:Терминал\s*)?([A-Za-zА-Яа-я0-9\-]+)""",
                 RegexOption.IGNORE_CASE
             ).find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
-            val ignoredWords = setOf("статус", "тип", "время", "авиакомпания", "рейс", "прилёта", "прилета", "вылета", "-")
+            val ignoredWords = setOf(
+                "статус", "тип", "время", "авиакомпания", "рейс",
+                "прилёта", "прилета", "вылета", "терминал", "выход", "-"
+            )
             val terminal = if (rawTerminal.lowercase() in ignoredWords) "" else rawTerminal.uppercase()
 
-            val airline = Regex("""Авиакомпания\s+([А-Яа-яЁёA-Za-z0-9\s\-\."«»]+?)(?=\s+(?:Номер рейса|Статус|Тип|Терминал|Время|$))""")
+            val airline = Regex("""Авиакомпания\s+([А-Яа-яЁёA-Za-z0-9\s\-\."«»]+?)(?=\s+(?:Номер рейса|Статус|Тип|Терминал|Выход|Время|$))""")
                 .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
-            val cityPart = text.substringBefore("Номер рейса")
+            val cityPart = headerPart
                 .replace(timeRegex, "")
                 .replace(Regex("""\b[A-Z]{3}\b"""), "")
                 .trim()
