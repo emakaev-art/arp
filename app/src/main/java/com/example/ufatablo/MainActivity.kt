@@ -149,12 +149,10 @@ private fun ScoreboardScreen(
         }
     }
 
-    // 1. Обновление при смене вкладки
     LaunchedEffect(selectedBoard, selectedDayOffset) {
         refresh(forceNetwork = true)
     }
 
-    // 2. Периодическое автообновление каждые 10 минут, пока экран открыт
     LaunchedEffect(selectedBoard, selectedDayOffset) {
         while (true) {
             delay(10 * 60 * 1000L)
@@ -162,7 +160,6 @@ private fun ScoreboardScreen(
         }
     }
 
-    // 3. Обновление при возврате в приложение, если кэш старше 10 минут
     DisposableEffect(lifecycleOwner, selectedBoard, selectedDayOffset) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -176,7 +173,6 @@ private fun ScoreboardScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 4. Мгновенное обновление при появлении интернета (Wi-Fi или мобильного)
     DisposableEffect(context, selectedBoard, selectedDayOffset) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val request = NetworkRequest.Builder()
@@ -209,7 +205,6 @@ private fun ScoreboardScreen(
             .fillMaxSize()
             .background(Color.White)
     ) {
-        // Тёмная верхняя шапка
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -264,7 +259,6 @@ private fun ScoreboardScreen(
                 }
             }
 
-            // Вкладки ВЧЕРА / СЕГОДНЯ / ЗАВТРА
             Row(modifier = Modifier.fillMaxWidth()) {
                 dayTabs.forEach { (offset, title) ->
                     val isSelected = selectedDayOffset == offset
@@ -323,7 +317,6 @@ private fun ScoreboardScreen(
             )
         }
 
-        // Список рейсов с отступом снизу, чтобы системные кнопки не перекрывали последний рейс
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomSystemPadding + 24.dp)
@@ -381,6 +374,11 @@ private fun FlightRow(
     val hasChangedTime = item.actualTime.isNotBlank() && item.actualTime != item.scheduledTime
     val seatsInfo = remember(item.aircraftType) { estimateSeatCapacity(item.aircraftType) }
 
+    val compactRoute = remember(item.route, item.destinationOrOrigin) {
+        val raw = item.route.ifBlank { item.destinationOrOrigin }
+        raw.replace("САНКТ-ПЕТЕРБУРГ", "СПб", ignoreCase = true)
+    }
+
     val aircraftDisplay = buildString {
         if (item.aircraftType.isNotBlank()) {
             append(item.aircraftType)
@@ -401,7 +399,6 @@ private fun FlightRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            // Строка 1: Время (с зачёркнутым старым при переносе) + Полный маршрут
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hasChangedTime) {
                     Text(
@@ -429,7 +426,7 @@ private fun FlightRow(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
-                    text = item.route.ifBlank { item.destinationOrOrigin },
+                    text = compactRoute,
                     color = Color(0xFF1E2225),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -440,7 +437,6 @@ private fun FlightRow(
 
             Spacer(modifier = Modifier.height(3.dp))
 
-            // Строка 2: Номер рейса, авиакомпания, самолёт и вместимость
             Text(
                 text = detailsLine,
                 color = Color(0xFF555B60),
@@ -452,7 +448,6 @@ private fun FlightRow(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Правая колонка: Статус + Бейдж терминала (если назначен)
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = item.status.uppercase(),
