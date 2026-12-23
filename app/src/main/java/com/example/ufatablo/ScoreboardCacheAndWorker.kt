@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -99,36 +101,55 @@ class ScoreboardSyncWorker(
         val cache = ScoreboardCache(applicationContext)
 
         return runCatching {
+            var anySaved = false
             BoardType.entries.forEach { board ->
                 dates.forEach { dateIso ->
                     val flights = client.fetchFlights(board, dateIso)
                     if (flights.isNotEmpty()) {
                         cache.save(board, dateIso, flights)
+                        anySaved = true
                     }
                 }
             }
-            Result.success()
+            if (anySaved) Result.success() else Result.retry()
         }.getOrElse {
             Result.retry()
         }
     }
 
     companion object {
-        private const val UNIQUE_WORK_NAME = "ufa_scoreboard_periodic_sync"
+        private const val UNIQUE_PERIODIC_NAME = "ufa_scoreboard_periodic_sync"
+        private const val UNIQUE_ONETIME_NAME = "ufa_scoreboard_instant_sync"
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            val request = PeriodicWorkRequestBuilder<ScoreboardSyncWorker>(30, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<ScoreboardSyncWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                UNIQUE_PERIODIC_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
                 request
+            )
+        }
+
+        fun syncNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val oneTime = OneTimeWorkRequestBuilder<ScoreboardSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_ONETIME_NAME,
+                ExistingWorkPolicy.REPLACE,
+                oneTime
             )
         }
     }
