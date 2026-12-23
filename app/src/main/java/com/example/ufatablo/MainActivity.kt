@@ -1,5 +1,10 @@
 package com.example.ufatablo
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,11 +14,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,11 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.LocalDate
@@ -82,9 +100,12 @@ private fun ScoreboardScreen(
     client: UfaScoreboardClient,
     cache: ScoreboardCache
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
     var selectedBoard by remember { mutableStateOf(BoardType.ARRIVALS) }
-    var selectedDayOffset by remember { mutableIntStateOf(0) } // -1 Вчера, 0 Сегодня, +1 Завтра
+    var selectedDayOffset by remember { mutableIntStateOf(0) }
 
     val dateIso = remember(selectedDayOffset) {
         LocalDate.now().plusDays(selectedDayOffset.toLong())
@@ -128,8 +149,51 @@ private fun ScoreboardScreen(
         }
     }
 
+    // 1. Обновление при смене вкладки
     LaunchedEffect(selectedBoard, selectedDayOffset) {
         refresh(forceNetwork = true)
+    }
+
+    // 2. Периодическое автообновление каждые 10 минут, пока экран открыт
+    LaunchedEffect(selectedBoard, selectedDayOffset) {
+        while (true) {
+            delay(10 * 60 * 1000L)
+            refresh(forceNetwork = true)
+        }
+    }
+
+    // 3. Обновление при возврате в приложение, если кэш старше 10 минут
+    DisposableEffect(lifecycleOwner, selectedBoard, selectedDayOffset) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val last = updatedAt ?: 0L
+                if (System.currentTimeMillis() - last > 10 * 60 * 1000L) {
+                    refresh(forceNetwork = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 4. Мгновенное обновление при появлении интернета (Wi-Fi или мобильного)
+    DisposableEffect(context, selectedBoard, selectedDayOffset) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                ScoreboardSyncWorker.syncNow(context)
+                scope.launch {
+                    delay(1200L)
+                    refresh(forceNetwork = true)
+                }
+            }
+        }
+        runCatching { cm.registerNetworkCallback(request, callback) }
+        onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
     }
 
     val dayTabs = listOf(
@@ -137,6 +201,8 @@ private fun ScoreboardScreen(
         0 to "СЕГОДНЯ",
         1 to "ЗАВТРА"
     )
+
+    val bottomSystemPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(
         modifier = Modifier
@@ -153,7 +219,7 @@ private fun ScoreboardScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -181,7 +247,7 @@ private fun ScoreboardScreen(
                             Text(
                                 text = board.label,
                                 color = if (selected) Color.White else Color(0xFFB0B7BD),
-                                fontSize = 14.sp,
+                                fontSize = 15.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
                         }
@@ -206,7 +272,7 @@ private fun ScoreboardScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clickable { selectedDayOffset = offset }
-                            .padding(top = 8.dp),
+                            .padding(top = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -216,7 +282,7 @@ private fun ScoreboardScreen(
                             fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -235,17 +301,16 @@ private fun ScoreboardScreen(
             )
         }
 
-        // Тонкая полоска статуса кэша (офлайн-режим)
         updatedAt?.let { ms ->
             val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
             Text(
-                text = "Кэш от ${fmt.format(Date(ms))}",
+                text = "Обновлено: ${fmt.format(Date(ms))}",
                 color = StatusGray,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFFF5F6F7))
-                    .padding(horizontal = 16.dp, vertical = 3.dp)
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
             )
         }
 
@@ -254,12 +319,15 @@ private fun ScoreboardScreen(
                 text = msg,
                 color = StatusRed,
                 fontSize = 14.sp,
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier.padding(14.dp)
             )
         }
 
-        // Список рейсов
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        // Список рейсов с отступом снизу, чтобы системные кнопки не перекрывали последний рейс
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomSystemPadding + 24.dp)
+        ) {
             items(flights) { item ->
                 FlightRow(
                     item = item,
@@ -273,7 +341,6 @@ private fun ScoreboardScreen(
         }
     }
 
-    // Всплывающая карточка деталей рейса (как на 2-м скриншоте)
     selectedFlight?.let { flight ->
         FlightDetailsDialog(
             flight = flight,
@@ -311,42 +378,102 @@ private fun FlightRow(
     item: FlightItem,
     onClick: () -> Unit
 ) {
-    val subLine = listOf(item.flightNumber, item.airline)
+    val hasChangedTime = item.actualTime.isNotBlank() && item.actualTime != item.scheduledTime
+    val seatsInfo = remember(item.aircraftType) { estimateSeatCapacity(item.aircraftType) }
+
+    val aircraftDisplay = buildString {
+        if (item.aircraftType.isNotBlank()) {
+            append(item.aircraftType)
+            if (seatsInfo.isNotEmpty()) append(" ($seatsInfo)")
+        }
+    }
+
+    val detailsLine = listOf(item.flightNumber, item.airline, aircraftDisplay)
         .filter { it.isNotBlank() }
-        .joinToString(" ")
+        .joinToString(" • ")
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            // Строка 1: Время (с зачёркнутым старым при переносе) + Полный маршрут
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasChangedTime) {
+                    Text(
+                        text = item.scheduledTime,
+                        color = StatusGray,
+                        fontSize = 15.sp,
+                        textDecoration = TextDecoration.LineThrough
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = item.actualTime,
+                        color = StatusAmber,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = item.scheduledTime,
+                        color = Color(0xFF1E2225),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = item.route.ifBlank { item.destinationOrOrigin },
+                    color = Color(0xFF1E2225),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            // Строка 2: Номер рейса, авиакомпания, самолёт и вместимость
             Text(
-                text = "${item.displayTime} ${item.destinationOrOrigin}",
-                color = Color(0xFF2C3135),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subLine,
-                color = Color(0xFF687076),
-                fontSize = 14.sp
+                text = detailsLine,
+                color = Color(0xFF555B60),
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        Text(
-            text = item.status.uppercase(),
-            color = statusColor(item.status),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.End
-        )
+        // Правая колонка: Статус + Бейдж терминала (если назначен)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = item.status.uppercase(),
+                color = statusColor(item.status),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.End
+            )
+            if (item.terminal.isNotBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "Терм. ${item.terminal}",
+                    color = Color(0xFF1E2225),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .background(Color(0xFFECEFF1), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
+        }
     }
 }
 
@@ -365,10 +492,14 @@ private fun FlightDetailsDialog(
     flight: FlightItem,
     onDismiss: () -> Unit
 ) {
+    val seats = estimateSeatCapacity(flight.aircraftType)
+    val fullAircraft = if (seats.isNotEmpty()) "${flight.aircraftType} ($seats)" else flight.aircraftType
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = Color.White,
-            shadowElevation = 8.dp
+            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(8.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -386,8 +517,8 @@ private fun FlightDetailsDialog(
                 if (flight.actualTime.isNotBlank() && flight.actualTime != flight.scheduledTime) {
                     DetailBlock(label = "Время фактическое:", value = flight.actualTime)
                 }
-                if (flight.aircraftType.isNotBlank()) {
-                    DetailBlock(label = "Тип воздушного судна:", value = flight.aircraftType)
+                if (fullAircraft.isNotBlank()) {
+                    DetailBlock(label = "Тип воздушного судна:", value = fullAircraft)
                 }
                 if (flight.terminal.isNotBlank()) {
                     DetailBlock(label = "Терминал:", value = flight.terminal)
