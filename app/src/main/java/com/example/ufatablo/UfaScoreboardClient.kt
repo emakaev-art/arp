@@ -29,36 +29,56 @@ data class FlightItem(
 )
 
 fun estimateSeatCapacity(aircraftRaw: String): String {
-    val s = aircraftRaw.uppercase().replace(" ", "").replace("-", "")
+    val s = aircraftRaw.uppercase()
+        .replace(" ", "")
+        .replace("-", "")
+        .replace("Ё", "Е")
     if (s.isBlank()) return ""
     return when {
+        // Sukhoi Superjet 100 (Сухой Суперджет, СУ-95, RRJ-95, SSJ-100)
+        s.contains("СУХОЙ") || s.contains("СУПЕРДЖЕТ") || s.contains("СУ95") ||
+        s.contains("SSJ") || s.contains("SU9") || s.contains("SUPERJET") || s.contains("RRJ") -> "~98 мест"
+
+        // Boeing 737
         s.contains("737800") || s.contains("B738") || s.contains("738") -> "~189 мест"
         s.contains("737900") || s.contains("B739") || s.contains("739") -> "~215 мест"
         s.contains("737700") || s.contains("B737") || s.contains("73W") -> "~148 мест"
         s.contains("737500") || s.contains("735") -> "~126 мест"
         s.contains("737300") || s.contains("733") -> "~148 мест"
-        s.contains("737MAX") || s.contains("7M8") -> "~189 мест"
-        s.contains("321") -> "~220 мест"
-        s.contains("320") -> "~180 мест"
+        s.contains("737MAX") || s.contains("7M8") || s.contains("7M9") -> "~189 мест"
+        s.contains("БОИНГ737") || s.contains("BOEING737") -> "~189 мест"
+
+        // Airbus A319 / A320 / A321 (включая neo)
+        s.contains("321") || s.contains("32Q") -> "~220 мест"
+        s.contains("320") || s.contains("32N") -> "~180 мест"
         s.contains("319") -> "~144 места"
+        s.contains("ЭЙРБАС") || s.contains("АЭРОБУС") || s.contains("AIRBUS") -> "~180 мест"
+
+        // Широкофюзеляжные (A330, A350, B777, B767, B757)
         s.contains("330200") || s.contains("332") -> "~290 мест"
-        s.contains("330300") || s.contains("333") -> "~300 мест"
-        s.contains("350") -> "~315 мест"
+        s.contains("330300") || s.contains("333") || s.contains("330") -> "~300 мест"
+        s.contains("350") || s.contains("359") -> "~315 мест"
         s.contains("777300") || s.contains("77W") || s.contains("773") -> "~400 мест"
-        s.contains("777200") || s.contains("772") -> "~310 мест"
-        s.contains("767300") || s.contains("763") -> "~260 мест"
-        s.contains("757200") || s.contains("752") -> "~200 мест"
-        s.contains("SSJ") || s.contains("SU9") || s.contains("SUPERJET") || s.contains("RRJ") -> "~98 мест"
+        s.contains("777200") || s.contains("772") || s.contains("777") -> "~310 мест"
+        s.contains("767") || s.contains("763") -> "~260 мест"
+        s.contains("757") || s.contains("752") -> "~200 мест"
+
+        // Embraer
         s.contains("E195") || s.contains("E95") || s.contains("195") -> "~120 мест"
-        s.contains("E190") || s.contains("E90") || s.contains("190") -> "~110 мест"
+        s.contains("E190") || s.contains("E90") || s.contains("190") || s.contains("ЭМБРАЕР") || s.contains("EMBRAER") -> "~110 мест"
+        s.contains("E175") || s.contains("E75") || s.contains("175") -> "~88 мест"
         s.contains("E170") || s.contains("E70") || s.contains("170") -> "~76 мест"
-        s.contains("CRJ200") || s.contains("CR2") -> "~50 мест"
-        s.contains("CRJ100") || s.contains("CR1") -> "~50 мест"
-        s.contains("ATR72") || s.contains("AT7") -> "~70 мест"
-        s.contains("ATR42") || s.contains("AT4") -> "~48 мест"
-        s.contains("AN24") || s.contains("АН24") -> "~48 мест"
-        s.contains("TU204") || s.contains("ТУ204") -> "~210 мест"
-        s.contains("MC21") || s.contains("МС21") -> "~175 мест"
+
+        // Региональные и отечественные
+        s.contains("CRJ200") || s.contains("CR2") || s.contains("CRJ100") || s.contains("CR1") || s.contains("CRJ") -> "~50 мест"
+        s.contains("ATR72") || s.contains("AT7") || s.contains("АТР72") -> "~70 мест"
+        s.contains("ATR42") || s.contains("AT4") || s.contains("АТР42") -> "~48 мест"
+        s.contains("АН24") || s.contains("AN24") -> "~48 мест"
+        s.contains("АН148") || s.contains("AN148") -> "~75 мест"
+        s.contains("ЯК42") || s.contains("YK42") -> "~120 мест"
+        s.contains("ТУ204") || s.contains("TU204") || s.contains("ТУ214") || s.contains("TU214") -> "~210 мест"
+        s.contains("МС21") || s.contains("MC21") -> "~175 мест"
+        s.contains("L410") || s.contains("Л410") -> "~19 мест"
         else -> ""
     }
 }
@@ -120,12 +140,18 @@ class UfaScoreboardClient(
             val status = Regex("""Статус\s+([А-Яа-яЁёA-Za-z0-9\s-]+?)(?=\s+(?:Тип судна|Тип воздушного|Терминал|Время|Авиакомпания|Рейс совмещен|$))""")
                 .find(text)?.groupValues?.getOrNull(1)?.trim() ?: "По расписанию"
 
-            val aircraftType = Regex("""(?:Тип судна|Тип воздушного судна)\s+([A-Za-zА-Яа-я0-9\-/]+)""")
-                .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val aircraftType = Regex(
+                """(?:Тип судна|Тип воздушного судна)\s*:?\s*([A-Za-zА-Яа-яЁё0-9\s\-/]+?)(?=\s+(?:Терминал|Статус|Время|Авиакомпания|Номер рейса|Рейс совмещен|$))""",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
 
-            val rawTerminal = Regex("""Терминал\s+([A-Za-zА-Яа-я0-9\-]+)""")
-                .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            val terminal = if (rawTerminal.equals("Статус", ignoreCase = true) || rawTerminal == "-") "" else rawTerminal
+            val rawTerminal = Regex(
+                """Терминал(?:\s+(?:прил[её]та|вылета))?\s*:?\s*([A-Za-zА-Яа-я0-9\-]+)""",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
+            val ignoredWords = setOf("статус", "тип", "время", "авиакомпания", "рейс", "прилёта", "прилета", "вылета", "-")
+            val terminal = if (rawTerminal.lowercase() in ignoredWords) "" else rawTerminal.uppercase()
 
             val airline = Regex("""Авиакомпания\s+([А-Яа-яЁёA-Za-z0-9\s\-\."«»]+?)(?=\s+(?:Номер рейса|Статус|Тип|Терминал|Время|$))""")
                 .find(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
